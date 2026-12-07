@@ -1,67 +1,79 @@
 package dev.pipeline.processor;
 
 import dev.pipeline.common.Env;
-import dev.pipeline.common.Topics;
-import java.util.Arrays;
 import java.util.List;
 
-/** All runtime settings of the stream processor. Defaults are suitable for the local demo. */
+/** YAML configuration model for the stream-processor service ({@code config/processor.yaml}). */
 public class PipelineConfig {
 
-    public static final String DEFAULT_STAGES = "validate,split,dedupe,enrich,map,aggregate";
-
-    private String applicationId = "usage-pipeline";
+    private String applicationId = "mediation-processor";
     private String bootstrapServers = "localhost:9092";
-    private String stateDir = System.getProperty("java.io.tmpdir") + "/usage-pipeline-state";
-    private List<String> stages = parseStages(DEFAULT_STAGES);
-    private String inputTopic = Topics.RAW_USAGE;
-    private String refOffersTopic = Topics.REF_OFFERS;
-    private String outputTopic = Topics.USAGE_SUMMARY;
-    private String errorTopic = Topics.PIPELINE_ERRORS;
+    private String stateDir = System.getProperty("java.io.tmpdir") + "/mediation-processor-state";
+    private String inputTopic;
+    private String outputTopic;
+    private String errorTopic = "pipeline-errors";
+    private String inputSchemaFile;
+    private String outputSchemaFile;
+    private String eventTimeField;
+    private long commitIntervalMs = 1000L;
+    private List<StageSpec> stages = List.of();
 
-    /** How long an event id is remembered for duplicate detection. */
-    private long dedupeWindowMs = 10 * 60 * 1000L;
-    /** Tumbling window size of the aggregate stage. */
-    private long aggregateWindowSec = 60;
-    /** How long late records are still accepted into a window. */
-    private long aggregateGraceSec = 10;
-    /** "update" = emit on every change, "final" = emit once when the window closes. */
-    private String aggregateEmit = "update";
-
-    public static PipelineConfig fromEnv() {
-        PipelineConfig c = new PipelineConfig();
-        c.applicationId = Env.get("APPLICATION_ID", c.applicationId);
-        c.bootstrapServers = Env.get("KAFKA_BOOTSTRAP", c.bootstrapServers);
-        c.stateDir = Env.get("STATE_DIR", c.stateDir);
-        c.stages = parseStages(Env.get("PIPELINE_STAGES", DEFAULT_STAGES));
-        c.dedupeWindowMs = Env.getLong("DEDUPE_WINDOW_MS", c.dedupeWindowMs);
-        c.aggregateWindowSec = Env.getLong("AGGREGATE_WINDOW_SEC", c.aggregateWindowSec);
-        c.aggregateGraceSec = Env.getLong("AGGREGATE_GRACE_SEC", c.aggregateGraceSec);
-        c.aggregateEmit = Env.get("AGGREGATE_EMIT", c.aggregateEmit);
-        return c;
+    public void validate() {
+        if (applicationId == null || applicationId.isBlank()) {
+            throw new IllegalArgumentException("processor config requires 'applicationId'");
+        }
+        if (inputTopic == null || inputTopic.isBlank()) {
+            throw new IllegalArgumentException("processor config requires 'inputTopic'");
+        }
+        if (outputTopic == null || outputTopic.isBlank()) {
+            throw new IllegalArgumentException("processor config requires 'outputTopic'");
+        }
+        if (errorTopic == null || errorTopic.isBlank()) {
+            throw new IllegalArgumentException("processor config requires 'errorTopic'");
+        }
+        if (stages == null || stages.isEmpty()) {
+            throw new IllegalArgumentException("processor config requires at least one entry in 'stages'");
+        }
     }
 
-    private static List<String> parseStages(String csv) {
-        return Arrays.stream(csv.split(",")).map(String::trim).filter(s -> !s.isEmpty()).toList();
+    public String effectiveBootstrapServers() {
+        return Env.get("KAFKA_BOOTSTRAP", bootstrapServers);
     }
 
-    public String applicationId() { return applicationId; }
-    public String bootstrapServers() { return bootstrapServers; }
-    public String stateDir() { return stateDir; }
-    public List<String> stages() { return stages; }
-    public String inputTopic() { return inputTopic; }
-    public String refOffersTopic() { return refOffersTopic; }
-    public String outputTopic() { return outputTopic; }
-    public String errorTopic() { return errorTopic; }
-    public long dedupeWindowMs() { return dedupeWindowMs; }
-    public long aggregateWindowSec() { return aggregateWindowSec; }
-    public long aggregateGraceSec() { return aggregateGraceSec; }
-    public String aggregateEmit() { return aggregateEmit; }
+    public String effectiveStateDir() {
+        return Env.get("STATE_DIR", stateDir);
+    }
 
-    public PipelineConfig applicationId(String v) { this.applicationId = v; return this; }
-    public PipelineConfig stateDir(String v) { this.stateDir = v; return this; }
-    public PipelineConfig stages(String csv) { this.stages = parseStages(csv); return this; }
-    public PipelineConfig aggregateEmit(String v) { this.aggregateEmit = v; return this; }
-    public PipelineConfig aggregateWindowSec(long v) { this.aggregateWindowSec = v; return this; }
-    public PipelineConfig dedupeWindowMs(long v) { this.dedupeWindowMs = v; return this; }
+    public String getApplicationId() { return applicationId; }
+    public void setApplicationId(String applicationId) { this.applicationId = applicationId; }
+
+    public String getBootstrapServers() { return bootstrapServers; }
+    public void setBootstrapServers(String bootstrapServers) { this.bootstrapServers = bootstrapServers; }
+
+    public String getStateDir() { return stateDir; }
+    public void setStateDir(String stateDir) { this.stateDir = stateDir; }
+
+    public String getInputTopic() { return inputTopic; }
+    public void setInputTopic(String inputTopic) { this.inputTopic = inputTopic; }
+
+    public String getOutputTopic() { return outputTopic; }
+    public void setOutputTopic(String outputTopic) { this.outputTopic = outputTopic; }
+
+    public String getErrorTopic() { return errorTopic; }
+    public void setErrorTopic(String errorTopic) { this.errorTopic = errorTopic; }
+
+    public String getInputSchemaFile() { return inputSchemaFile; }
+    public void setInputSchemaFile(String inputSchemaFile) { this.inputSchemaFile = inputSchemaFile; }
+
+    public String getOutputSchemaFile() { return outputSchemaFile; }
+    public void setOutputSchemaFile(String outputSchemaFile) { this.outputSchemaFile = outputSchemaFile; }
+
+    public String getEventTimeField() { return eventTimeField; }
+    public void setEventTimeField(String eventTimeField) { this.eventTimeField = eventTimeField; }
+
+    public long getCommitIntervalMs() { return commitIntervalMs; }
+    public void setCommitIntervalMs(long commitIntervalMs) { this.commitIntervalMs = commitIntervalMs; }
+
+    public List<StageSpec> getStages() { return stages; }
+    public void setStages(List<StageSpec> stages) { this.stages = stages == null ? List.of() : stages; }
 }

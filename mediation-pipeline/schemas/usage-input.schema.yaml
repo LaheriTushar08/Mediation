@@ -1,0 +1,26 @@
+name: usage-cdr
+description: Uniform schema for incoming subscriber session CDRs (used during file ingestion and stream processing)
+strict: false
+fields:
+  - name: sessionId
+    type: string
+    required: true
+  - name: subscriberId
+    type: string
+    required: true
+  - name: offerId
+    type: string
+    required: true
+  - name: timestamp
+    type: timestamp
+    required: true
+  - name: usages
+    type: array
+    required: true
+    fields:
+      - name: serviceId
+        type: string
+        required: true
+      - name: bytes
+        type: long
+        required: true

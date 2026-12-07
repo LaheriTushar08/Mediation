@@ -1,0 +1,9 @@
+bootstrapServers: localhost:9092
+inputDir: data/ref-inbox
+archiveDir: data/archive
+schemaFile: schemas/offer-ref.schema.yaml
+keyField: offerId
+targetTopic: ref-offers
+errorTopic: parse-errors
+pollSeconds: 3
+once: true

@@ -1,0 +1,9 @@
+bootstrapServers: localhost:9092
+inputDir: data/inbox
+archiveDir: data/archive
+schemaFile: schemas/usage-input.schema.yaml
+keyField: subscriberId
+targetTopic: raw-usage
+errorTopic: parse-errors
+pollSeconds: 3
+once: false

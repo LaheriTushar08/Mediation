@@ -1,0 +1,7 @@
+bootstrapServers: localhost:9092
+groupId: file-sink
+topic: usage-summary
+outputDir: data/outbox
+filePrefix: summary
+flushSeconds: 10
+schemaFile: schemas/usage-output.schema.yaml

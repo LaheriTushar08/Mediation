@@ -1,0 +1,13 @@
+name: offer-reference
+description: Reference catalog mapping offerId to plan name and per-MiB rate
+strict: false
+fields:
+  - name: offerId
+    type: string
+    required: true
+  - name: planName
+    type: string
+    required: true
+  - name: ratePerMb
+    type: double
+    required: true

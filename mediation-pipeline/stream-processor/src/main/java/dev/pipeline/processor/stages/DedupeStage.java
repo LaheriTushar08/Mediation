@@ -1,18 +1,15 @@
 package dev.pipeline.processor.stages;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
-import dev.pipeline.processor.core.ErrorRecords;
 import dev.pipeline.processor.core.PipelineContext;
 import dev.pipeline.processor.core.Stage;
+import dev.pipeline.processor.core.StageOutcome;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
+import java.util.StringJoiner;
 import org.apache.kafka.common.serialization.Serdes;
-import org.apache.kafka.streams.kstream.Branched;
 import org.apache.kafka.streams.kstream.KStream;
-import org.apache.kafka.streams.kstream.Named;
 import org.apache.kafka.streams.processor.PunctuationType;
 import org.apache.kafka.streams.processor.api.Processor;
 import org.apache.kafka.streams.processor.api.ProcessorContext;
@@ -23,78 +20,95 @@ import org.apache.kafka.streams.state.KeyValueStore;
 import org.apache.kafka.streams.state.Stores;
 
 /**
- * Stage 3 - drops events whose "eventId" was already seen within the dedupe window.
+ * Configurable stateful deduplication stage backed by RocksDB.
  *
- * <p>Uses the Processor API with a persistent (RocksDB) key-value store: eventId -> first-seen time.
- * A wall-clock punctuator purges expired ids once a minute so the store does not grow forever.
- * Because the stream key (subscriberId) is stable, duplicates always land on the same partition/task.
+ * <p>Builds a composite key from {@code keyFields} in {@code processor.yaml} and suppresses any duplicate
+ * arriving within {@code windowSeconds}, routing duplicates to the pipeline error topic.
  */
 public class DedupeStage implements Stage {
 
-    static final String STORE = "dedupe-store";
-    private static final String FLAG = "_duplicate";
+    private final String stageName;
+    private final Config config;
+    private final String storeName;
+
+    public DedupeStage(String stageName, Config config) {
+        this.stageName = stageName;
+        this.config = config;
+        if (config == null || config.getKeyFields() == null || config.getKeyFields().isEmpty()) {
+            throw new IllegalArgumentException("Dedupe stage '" + stageName + "' requires non-empty 'keyFields'");
+        }
+        this.storeName = (config.getStoreName() == null || config.getStoreName().isBlank())
+                ? stageName + "-store"
+                : config.getStoreName();
+    }
 
     @Override
     public String name() {
-        return "dedupe";
+        return stageName;
     }
 
     @Override
     public KStream<String, JsonNode> apply(KStream<String, JsonNode> in, PipelineContext ctx) {
         ctx.builder().addStateStore(Stores.keyValueStoreBuilder(
-                Stores.persistentKeyValueStore(STORE), Serdes.String(), Serdes.Long()));
+                Stores.persistentKeyValueStore(storeName), Serdes.String(), Serdes.Long()));
 
-        long windowMs = ctx.config().dedupeWindowMs();
-        ProcessorSupplier<String, JsonNode, String, JsonNode> supplier = () -> new DedupeProcessor(windowMs);
-        KStream<String, JsonNode> flagged = in.process(supplier, STORE);
+        long windowMs = config.getWindowSeconds() * 1000L;
+        List<String> keyFields = List.copyOf(config.getKeyFields());
+        ProcessorSupplier<String, JsonNode, String, StageOutcome> supplier =
+                () -> new DedupeProcessor(storeName, keyFields, windowMs);
 
-        Map<String, KStream<String, JsonNode>> branches = flagged
-                .split(Named.as("dedupe-"))
-                .branch((key, value) -> value.path(FLAG).asBoolean(false), Branched.as("dup"))
-                .defaultBranch(Branched.as("new"));
-
-        ctx.routeErrors(branches.get("dedupe-dup").mapValues(value -> ErrorRecords.of(
-                name(), "duplicate eventId " + value.path("eventId").asText(), strip(value))));
-
-        return branches.get("dedupe-new").mapValues(DedupeStage::strip);
+        KStream<String, StageOutcome> outcomes = in.process(supplier, storeName);
+        return StageOutcome.splitAndRoute(stageName, outcomes, ctx);
     }
 
-    private static JsonNode strip(JsonNode value) {
-        ObjectNode copy = ((ObjectNode) value).deepCopy();
-        copy.remove(FLAG);
-        return copy;
-    }
+    static class DedupeProcessor implements Processor<String, JsonNode, String, StageOutcome> {
 
-    static class DedupeProcessor implements Processor<String, JsonNode, String, JsonNode> {
-
+        private final String storeName;
+        private final List<String> keyFields;
         private final long windowMs;
-        private ProcessorContext<String, JsonNode> context;
+        private ProcessorContext<String, StageOutcome> context;
         private KeyValueStore<String, Long> seen;
 
-        DedupeProcessor(long windowMs) {
+        DedupeProcessor(String storeName, List<String> keyFields, long windowMs) {
+            this.storeName = storeName;
+            this.keyFields = keyFields;
             this.windowMs = windowMs;
         }
 
         @Override
-        public void init(ProcessorContext<String, JsonNode> context) {
+        public void init(ProcessorContext<String, StageOutcome> context) {
             this.context = context;
-            this.seen = context.getStateStore(STORE);
-            context.schedule(Duration.ofMinutes(1), PunctuationType.WALL_CLOCK_TIME, this::purge);
+            this.seen = context.getStateStore(storeName);
+            context.schedule(Duration.ofMinutes(1), PunctuationType.WALL_CLOCK_TIME, this::purgeExpired);
         }
 
         @Override
         public void process(Record<String, JsonNode> record) {
-            String eventId = record.value().path("eventId").asText();
-            boolean duplicate = seen.get(eventId) != null;
-            if (!duplicate) {
-                seen.put(eventId, System.currentTimeMillis());
+            JsonNode value = record.value();
+            StringJoiner joiner = new StringJoiner("|");
+            for (String field : keyFields) {
+                JsonNode f = value == null ? null : value.get(field);
+                if (f == null || f.isNull() || f.asText().isBlank()) {
+                    context.forward(record.withValue(
+                            StageOutcome.failure(value, "missing dedupe keyField '" + field + "'")));
+                    return;
+                }
+                joiner.add(f.asText());
             }
-            ObjectNode flagged = ((ObjectNode) record.value()).deepCopy();
-            flagged.put(FLAG, duplicate);
-            context.forward(record.withValue(flagged));
+
+            String compositeKey = joiner.toString();
+            Long firstSeen = seen.get(compositeKey);
+            long now = System.currentTimeMillis();
+            if (firstSeen != null && (now - firstSeen) <= windowMs) {
+                context.forward(record.withValue(
+                        StageOutcome.failure(value, "duplicate key '" + compositeKey + "'")));
+            } else {
+                seen.put(compositeKey, now);
+                context.forward(record.withValue(StageOutcome.success(value)));
+            }
         }
 
-        private void purge(long now) {
+        private void purgeExpired(long now) {
             List<String> expired = new ArrayList<>();
             try (KeyValueIterator<String, Long> it = seen.all()) {
                 while (it.hasNext()) {
@@ -106,5 +120,20 @@ public class DedupeStage implements Stage {
             }
             expired.forEach(seen::delete);
         }
+    }
+
+    public static class Config {
+        private List<String> keyFields = List.of();
+        private long windowSeconds = 600;
+        private String storeName;
+
+        public List<String> getKeyFields() { return keyFields; }
+        public void setKeyFields(List<String> keyFields) { this.keyFields = keyFields == null ? List.of() : keyFields; }
+
+        public long getWindowSeconds() { return windowSeconds; }
+        public void setWindowSeconds(long windowSeconds) { this.windowSeconds = windowSeconds; }
+
+        public String getStoreName() { return storeName; }
+        public void setStoreName(String storeName) { this.storeName = storeName; }
     }
 }

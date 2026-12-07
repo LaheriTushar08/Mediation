@@ -1,0 +1,77 @@
+applicationId: usage-pipeline
+bootstrapServers: localhost:9092
+inputTopic: raw-usage
+outputTopic: usage-summary
+errorTopic: pipeline-errors
+inputSchemaFile: schemas/usage-input.schema.yaml
+outputSchemaFile: schemas/usage-output.schema.yaml
+eventTimeField: timestamp
+commitIntervalMs: 1000
+
+# Add, remove, or reorder stages freely before deployment:
+stages:
+  - type: validate
+    name: validate-usage
+    enforceInputSchema: true
+    rules:
+      - field: usages[*].bytes
+        min: 0
+
+  - type: split
+    name: explode-usages
+    arrayField: usages
+    indexField: usageIndex
+
+  - type: dedupe
+    name: dedupe-events
+    keyFields: [sessionId, serviceId, usageIndex]
+    windowSeconds: 600
+
+  - type: enrich
+    name: enrich-offer
+    refTopic: ref-offers
+    localKeyField: offerId
+    copyFields: [planName, ratePerMb]
+    missingPolicy: error
+
+  - type: map
+    name: rate-usage
+    operations:
+      - op: concat
+        operands: [sessionId, serviceId, usageIndex]
+        separator: ":"
+        target: eventId
+      - op: rename
+        source: timestamp
+        target: eventTime
+      - op: divide
+        operands: [bytes, "1048576"]
+        scale: 6
+        target: megabytes
+      - op: multiply
+        operands: [megabytes, ratePerMb]
+        scale: 6
+        target: charge
+
+  - type: aggregate
+    name: subscriber-window-summary
+    groupByField: subscriberId
+    rekey: false
+    windowSeconds: 60
+    graceSeconds: 10
+    emitMode: update
+    windowStartField: windowStart
+    windowEndField: windowEnd
+    metrics:
+      - op: sum
+        source: bytes
+        target: totalBytes
+        type: long
+      - op: sum
+        source: charge
+        target: totalCharge
+        type: double
+        scale: 6
+      - op: count
+        target: recordCount
+        type: long

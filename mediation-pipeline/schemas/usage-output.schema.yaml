@@ -1,0 +1,22 @@
+name: usage-summary
+description: Final windowed subscriber usage summary emitted to the output topic and written by file-sink
+strict: false
+fields:
+  - name: subscriberId
+    type: string
+    required: true
+  - name: totalBytes
+    type: long
+    required: true
+  - name: totalCharge
+    type: double
+    required: true
+  - name: recordCount
+    type: long
+    required: true
+  - name: windowStart
+    type: timestamp
+    required: true
+  - name: windowEnd
+    type: timestamp
+    required: true

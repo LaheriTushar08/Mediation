@@ -24,6 +24,17 @@ services:
       timeout: 10s
       retries: 20
 
+  # Web dashboard for topics, messages and consumer groups: http://localhost:8080 (Ports tab in Codespaces)
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    depends_on:
+      - kafka
+    ports:
+      - "8080:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:19092
+
   # One-shot job: creates the topics, then exits.
   kafka-init:
     image: apache/kafka:3.7.0
