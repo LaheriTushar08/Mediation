@@ -51,39 +51,22 @@ You can add, remove, repeat, or reorder stages in `config/processor.yaml` withou
 
 If `outputSchemaFile` is set in `processor.yaml`, the processor also validates and projects every outgoing record onto the output schema before writing to `outputTopic`.
 
-## Quick Start (GitHub Codespaces / Docker)
+## Quick Start (All Services in Docker)
 
 ```bash
 bash scripts/demo.sh
 ```
 
-Open **Kafka UI** on port `8080` (Ports tab in Codespaces) to inspect topics and messages visually.
-Stop everything with:
+This builds and starts **all 5 containers** (`kafka`, `kafka-ui`, `stream-processor`, `file-sink`, `file-source`), loads `samples/offers.ndjson`, drops `samples/usage-1.ndjson` into `data/inbox/`, and prints the output.
 
-```bash
-bash scripts/stop.sh
-```
-
-## Running Each Service Manually with Your Own Config
-
-```bash
-docker compose up -d
-mvn -q -DskipTests package
-
-# 1. Start stream-processor with your YAML config
-java -jar stream-processor/target/stream-processor.jar --config config/processor.yaml
-
-# 2. Start file-sink with your YAML config
-java -jar file-sink/target/file-sink.jar --config config/sink.yaml
-
-# 3. Load reference data once
-java -jar file-source/target/file-source.jar --config config/source-offers.yaml --once
-
-# 4. Run file-source continuously (watches inputDir from YAML)
-java -jar file-source/target/file-source.jar --config config/source-usage.yaml
-```
-
-*(You can also set `CONFIG_FILE=path/to/file.yaml` instead of `--config`, and `KAFKA_BOOTSTRAP=host:port` to override `bootstrapServers` per environment.)*
+- **View Kafka UI:** port `8080` (Ports tab in Codespaces).
+- **View container logs:** `docker compose logs -f stream-processor` (or `file-source`, `file-sink`).
+- **Feed another file anytime:** `cp my-file.ndjson data/inbox/` (picked up automatically within 3s).
+- **Change YAML config without rebuilding:** edit `config/*.yaml` or `schemas/*.yaml`, then run `docker compose restart stream-processor`.
+- **Stop & clean temporary files (`data/`, `logs/`, `target/`):**
+  ```bash
+  bash scripts/stop.sh
+  ```
 
 ## Unit Tests (No Docker Needed)
 

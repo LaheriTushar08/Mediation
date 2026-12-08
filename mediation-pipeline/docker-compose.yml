@@ -27,8 +27,10 @@ services:
   # Web dashboard for topics, messages and consumer groups: http://localhost:8080 (Ports tab in Codespaces)
   kafka-ui:
     image: provectuslabs/kafka-ui:latest
+    container_name: kafka-ui
     depends_on:
-      - kafka
+      kafka:
+        condition: service_healthy
     ports:
       - "8080:8080"
     environment:
@@ -53,3 +55,54 @@ services:
         $$T --bootstrap-server $$B --create --if-not-exists --topic parse-errors --partitions 1 --replication-factor 1
         echo "Topics ready:"
         $$T --bootstrap-server $$B --list
+
+  stream-processor:
+    build:
+      context: .
+      args:
+        MODULE: stream-processor
+    container_name: stream-processor
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BOOTSTRAP: kafka:19092
+      STATE_DIR: /tmp/mediation-state
+    volumes:
+      - ./config:/app/config:ro
+      - ./schemas:/app/schemas:ro
+    command: ["--config", "/app/config/processor.yaml"]
+
+  file-sink:
+    build:
+      context: .
+      args:
+        MODULE: file-sink
+    container_name: file-sink
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BOOTSTRAP: kafka:19092
+    volumes:
+      - ./config:/app/config:ro
+      - ./schemas:/app/schemas:ro
+      - ./data:/app/data
+    command: ["--config", "/app/config/sink.yaml"]
+
+  file-source:
+    build:
+      context: .
+      args:
+        MODULE: file-source
+    container_name: file-source
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BOOTSTRAP: kafka:19092
+    volumes:
+      - ./config:/app/config:ro
+      - ./schemas:/app/schemas:ro
+      - ./data:/app/data
+    command: ["--config", "/app/config/source-usage.yaml"]
