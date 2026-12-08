@@ -1,0 +1,11 @@
+target/
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+
+# runtime data and logs (sample inputs live in samples/)
+data/
+logs/
